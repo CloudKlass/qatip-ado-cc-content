@@ -1,0 +1,73 @@
+trigger:
+  branches:
+    include:
+      - main
+
+pool:
+  name: 'Default'
+
+variables:
+  TF_VERSION: '1.10.5'
+
+  # Exact name of the AWS service connection created in ADO Server.
+  AWS_SERVICE_CONNECTION: 'aws-lab-connection'
+
+  # Replace with the pre-created S3 bucket used for Terraform state.
+  TF_STATE_BUCKET: 'REPLACE_WITH_STATE_BUCKET'
+  TF_STATE_KEY: 'ado-lab/terraform.tfstate'
+
+jobs:
+  - job: Terraform
+    displayName: Terraform deployment
+    timeoutInMinutes: 45
+
+    workspace:
+      clean: all
+
+    steps:
+      - checkout: self
+        clean: true
+        displayName: Checkout source
+
+      - task: TerraformInstaller@1
+        displayName: Install Terraform
+        inputs:
+          terraformVersion: '$(TF_VERSION)'
+
+      - script: terraform version
+        displayName: Check Terraform version
+
+      - task: TerraformTask@5
+        displayName: Terraform Init
+        inputs:
+          provider: 'aws'
+          command: 'init'
+          commandOptions: '-input=false'
+          backendServiceAWS: '$(AWS_SERVICE_CONNECTION)'
+          backendAWSBucketName: '$(TF_STATE_BUCKET)'
+          backendAWSKey: '$(TF_STATE_KEY)'
+
+      - task: TerraformTask@5
+        displayName: Terraform Validate
+        inputs:
+          provider: 'aws'
+          command: 'validate'
+
+      - task: TerraformTask@5
+        displayName: Terraform Plan
+        inputs:
+          provider: 'aws'
+          command: 'plan'
+          commandOptions: '-input=false -lock-timeout=5m -out=tfplan'
+          environmentServiceNameAWS: '$(AWS_SERVICE_CONNECTION)'
+
+      # Azure Repos PR validation builds have Build.Reason=PullRequest.
+      # They run init/validate/plan but deliberately do not apply.
+      - task: TerraformTask@5
+        displayName: Terraform Apply
+        condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))
+        inputs:
+          provider: 'aws'
+          command: 'apply'
+          commandOptions: '-input=false -lock-timeout=5m -auto-approve tfplan'
+          environmentServiceNameAWS: '$(AWS_SERVICE_CONNECTION)'
